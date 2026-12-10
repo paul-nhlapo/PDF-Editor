@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF Text Editor</title>
+<style>
+  :root {
+    --bg: #eef0f3; --panel: #ffffff; --border: #d6d9de; --text: #1d2330; --muted: #6b7280;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, .12); --danger: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.4 "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--bg);
+         display: grid; grid-template-rows: auto 1fr; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel);
+           border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; }
+  #docname { color: var(--muted); max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spacer { flex: 1; }
+  button, select, input { font: inherit; color: inherit; }
+  button { border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  button.danger { color: var(--danger); }
+  label.check { display: inline-flex; align-items: center; gap: 4px; user-select: none; }
+  #status { color: var(--muted); font-size: 13px; min-width: 9ch; }
+
+  main { display: grid; grid-template-columns: 1fr 280px; min-height: 0; }
+  #viewer { overflow: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 20px; }
+  #empty { margin: auto; text-align: center; color: var(--muted); border: 2px dashed var(--border);
+           border-radius: 12px; padding: 48px 64px; background: rgba(255,255,255,.5); }
+  #empty b { color: var(--text); display: block; font-size: 17px; margin-bottom: 6px; }
+  body.dragover #viewer { outline: 3px dashed var(--accent); outline-offset: -12px; }
+
+  .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.18); flex: none; }
+  .page img { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; pointer-events: none; }
+  .page .num { position: absolute; bottom: -18px; right: 0; font-size: 11px; color: var(--muted); }
+  body.add-mode .page { cursor: crosshair; }
+
+  .item { position: absolute; white-space: pre; color: transparent; cursor: move; border-radius: 2px;
+          outline: 1px solid transparent; outline-offset: 1px; caret-color: #000; }
+  .item:hover { outline-color: rgba(37, 99, 235, .55); background: rgba(37, 99, 235, .06); }
+  body.show-boxes .item { outline: 1px dashed rgba(37, 99, 235, .4); }
+  .item.selected { outline: 2px solid var(--accent) !important; background: rgba(37, 99, 235, .08); }
+  .item.live, .item.editing { color: var(--c); background: rgba(255,255,255,.92) !important; }
+  .item.editing { cursor: text; outline: 2px solid var(--accent) !important; z-index: 2; }
+  .item.hidden { display: none; }
+  .item.lowconf { outline: 1px dashed rgba(217, 119, 6, .8); }
+
+  .badge { position: absolute; top: 8px; right: 8px; z-index: 3; font-size: 12px; padding: 3px 9px;
+           border-radius: 999px; background: rgba(29, 35, 48, .82); color: #fff; pointer-events: none;
+           transition: opacity .4s; }
+  .badge.fade { opacity: 0; }
+  .ocr-btn { position: absolute; top: 8px; right: 8px; z-index: 3; font-size: 12px; padding: 3px 9px;
+             border-radius: 999px; opacity: 0; transition: opacity .15s; }
+  .page:hover .ocr-btn { opacity: 1; }
+  .del-page-btn { position: absolute; top: 8px; left: 8px; z-index: 3; font-size: 12px; padding: 3px 9px;
+                  border-radius: 999px; color: var(--danger); opacity: 0; transition: opacity .15s; }
+  .page:hover .del-page-btn { opacity: 1; }
+  .page .deleted-note { display: none; }
+  .page.deleted { box-shadow: 0 0 0 2px var(--danger); }
+  .page.deleted img { opacity: .2; }
+  .page.deleted .item, .page.deleted .ocr-btn, .page.deleted .del-page-btn, .page.deleted .badge { display: none; }
+  .page.deleted .deleted-note { display: flex; position: absolute; inset: 0; z-index: 4; flex-direction: column;
+                                align-items: center; justify-content: center; gap: 10px; color: var(--danger); font-weight: 600; }
+
+  aside { background: var(--panel); border-left: 1px solid var(--border); padding: 14px; overflow: auto; }
+  aside h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+  .field { display: grid; gap: 4px; margin-bottom: 12px; }
+  .field > span { font-size: 12px; color: var(--muted); }
+  .field input[type=text], .field input[type=number], .field select {
+    width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; background: #fff; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input[type=color] { width: 44px; height: 30px; padding: 1px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  .hint { color: var(--muted); font-size: 12.5px; }
+  .hint kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: 11px; background: #fafafa; }
+  .hint ul { padding-left: 16px; margin: 6px 0; }
+  .hint li { margin-bottom: 4px; }
+  #panel[hidden], #help[hidden], #p-mode-row[hidden], #unlocked[hidden] { display: none; }
+
+  #unlocked { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: #dcfce7; color: #166534; white-space: nowrap; }
+  #pw-dialog { border: 1px solid var(--border); border-radius: 10px; padding: 18px; width: min(360px, calc(100vw - 32px));
+               box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+  #pw-dialog::backdrop { background: rgba(29, 35, 48, .35); }
+  #pw-dialog h2 { font-size: 15px; margin: 0 0 4px; }
+  #pw-dialog p { margin: 0 0 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  #pw-dialog input { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+  #pw-error { color: var(--danger); font-size: 12.5px; min-height: 1.4em; margin: 4px 0 8px; }
+  #pw-dialog .row { justify-content: flex-end; }
+
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+    aside { border-left: 0; border-top: 1px solid var(--border); max-height: 40vh; }
+    #viewer { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>PDF Text Editor</h1>
+  <button id="open" class="primary">Open PDF</button>
+  <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+  <span id="docname"></span>
+  <span id="unlocked" hidden title="The downloaded PDF will open without a password">🔓 Password removed</span>
+  <span class="spacer"></span>
+  <button id="add" disabled title="Click on a page to place new text">+ Add text</button>
+  <button id="undo" disabled title="Ctrl+Z">Undo</button>
+  <button id="redo" disabled title="Ctrl+Y">Redo</button>
+  <label class="check"><input id="boxes" type="checkbox"> Show text boxes</label>
+  <select id="zoom" disabled>
+    <option value="0.75">75%</option><option value="1">100%</option><option value="1.25" selected>125%</option>
+    <option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option>
+  </select>
+  <span id="status"></span>
+  <button id="save" class="primary" disabled>Download PDF</button>
+</header>
+<dialog id="pw-dialog">
+  <form method="dialog" id="pw-form">
+    <h2>Password required</h2>
+    <p id="pw-file"></p>
+    <input id="pw-input" type="password" autocomplete="off" placeholder="Password">
+    <div id="pw-error"></div>
+    <div class="row">
+      <button type="button" id="pw-cancel">Cancel</button>
+      <button type="submit" class="primary">Unlock</button>
+    </div>
+  </form>
+</dialog>
+<main>
+  <div id="viewer">
+    <div id="empty"><b>Open a PDF to start editing</b>Click “Open PDF” or drop a file here.</div>
+  </div>
+  <aside>
+    <div id="help">
+      <h2>How to edit</h2>
+      <div class="hint">
+        <ul>
+          <li><b>Double-click</b> any text to edit it. <kbd>Enter</kbd> to finish, <kbd>Esc</kbd> to cancel.</li>
+          <li><b>Drag</b> text to move it. Arrow keys nudge (<kbd>Shift</kbd> for bigger steps).</li>
+          <li>Select text to change font, size, colour, bold or italic here.</li>
+          <li><kbd>Delete</kbd> removes the selected text.</li>
+          <li><b>+ Add text</b>, then click on a page to place new text.</li>
+          <li>Hover a page and click <b>Delete page</b> to remove it from the download. <b>Restore</b> or Undo brings it back.</li>
+          <li><b>Scanned pages</b> are read automatically (OCR). For pictures inside normal pages, hover the page and click <b>Read text in images</b>.</li>
+          <li>Lines with an <span style="outline:1px dashed #d97706">orange outline</span> were hard to read; check their text.</li>
+          <li>The page preview is redrawn from the real output, so what you see is what you download.</li>
+        </ul>
+      </div>
+    </div>
+    <div id="panel" hidden>
+      <h2>Selected text</h2>
+      <label class="field"><span>Text</span><input id="p-text" type="text"></label>
+      <label class="field"><span>Font</span><select id="p-font"></select></label>
+      <div class="row field">
+        <label class="field" style="margin:0;flex:1"><span>Size (pt)</span><input id="p-size" type="number" min="1" max="400" step="0.5"></label>
+        <label class="field" style="margin:0"><span>Colour</span><input id="p-color" type="color"></label>
+      </div>
+      <div class="row field">
+        <label class="check"><input id="p-bold" type="checkbox"> <b>Bold</b></label>
+        <label class="check"><input id="p-italic" type="checkbox"> <i>Italic</i></label>
+      </div>
+      <label class="field" id="p-mode-row"><span>Scanned text style</span>
+        <select id="p-mode">
+          <option value="blend">Blend into scan (looks original)</option>
+          <option value="crisp">Crisp text (sharp, on top)</option>
+        </select>
+      </label>
+      <div class="row">
+        <button id="p-reset">Reset to original</button>
+        <button id="p-delete" class="danger">Delete</button>
+      </div>
+      <p class="hint" id="p-info"></p>
+    </div>
+  </aside>
+</main>
+
+<script>
+const $ = (selector) => document.querySelector(selector);
+const PX_PER_PT = 96 / 72;
+
+let documentInfo = null;   // {doc_id, name, pages, items}
+let items = new Map();     // id -> item
+let pages = [];            // [{el, img, width, height, loaded, stale}]
+let fontChoices = [];
+let scale = 1.25 * PX_PER_PT;
+let selected = null;
+let addMode = false;
+let nextNewId = 1;
+let deletedPages = new Set();  // page numbers removed from the download
+let undoStack = [], redoStack = [];
+let lastUndoKey = null, lastUndoTime = 0;
+const renderTimers = {}, renderSeq = {};
+
+fetch("/api/fonts").then((r) => r.json()).then((list) => { fontChoices = list; });
+
+// ------------------------------------------------------------------ model
+
+function makeItem(source) {
+  const asc = (source.origin[1] - source.bbox[1]) / source.size;
+  const height = (source.bbox[3] - source.bbox[1]) / source.size;
+  const offsetX = (source.bbox[0] - source.origin[0]) / source.size;
+  const orig = {
+    text: source.text, bbox: source.bbox, origin: source.origin, size: source.size,
+    font: source.font, color: source.color, bold: source.bold, italic: source.italic,
+    // Text inside images (OCR) only:
+    kind: source.kind || "text", mode: source.mode, bg: source.bg,
+    ink_bbox: source.ink_bbox, confidence: source.confidence,
+  };
+  return { id: source.id, page: source.page, orig, cur: currentFrom(orig), asc, height, offsetX, el: null };
+}
+
+function currentFrom(orig) {
+  const { text, size, font, color, bold, italic, mode } = orig;
+  return { text, origin: [...orig.origin], size, font, color, bold, italic, mode };
+}
+
+function isChanged(item) {
+  if (!item.orig) return true;
+  const { orig, cur } = item;
+  return cur.text !== orig.text || cur.font !== orig.font || cur.color !== orig.color
+    || cur.bold !== orig.bold || cur.italic !== orig.italic
+    || Math.abs(cur.size - orig.size) > 0.001
+    || Math.abs(cur.origin[0] - orig.origin[0]) > 0.01 || Math.abs(cur.origin[1] - orig.origin[1]) > 0.01;
+}
+
+function collectEdits(pageNumber = null) {
+  const edits = [];
+  for (const item of items.values()) {
+    if (pageNumber !== null && item.page !== pageNumber) continue;
+    if (!isChanged(item)) continue;
+    if (!item.orig && !item.cur.text.trim()) continue;
+    edits.push({
+      page: item.page,
+      original_bbox: item.orig ? item.orig.bbox : null,
+      original_origin: item.orig ? item.orig.origin : null,
+      original_size: item.orig ? item.orig.size : null,
+      original_ink_bbox: item.orig ? item.orig.ink_bbox : null,
+      kind: item.orig ? item.orig.kind : "text", mode: item.cur.mode, bg: item.orig ? item.orig.bg : null,
+      text: item.cur.text, origin: item.cur.origin, size: item.cur.size,
+      font: item.cur.font, color: item.cur.color, bold: item.cur.bold, italic: item.cur.italic,
+    });
+  }
+  return edits;
+}
+
+// ------------------------------------------------------------------ undo
+
+function snapshot() {
+  return JSON.stringify({ items: [...items.values()].map(({ el, ...rest }) => rest), deleted: [...deletedPages] });
+}
+
+function pushUndo(before, key = null) {
+  const now = Date.now();
+  if (key && key === lastUndoKey && now - lastUndoTime < 1200) { lastUndoTime = now; return; }
+  undoStack.push(before);
+  if (undoStack.length > 200) undoStack.shift();
+  redoStack = [];
+  lastUndoKey = key; lastUndoTime = now;
+  updateToolbar();
+}
+
+function restore(state) {
+  const before = new Map(pages.map((_, p) => [p, JSON.stringify(collectEdits(p))]));
+  const previous = items;
+  const saved = JSON.parse(state);
+  items = new Map();
+  for (const data of saved.items) items.set(data.id, { ...data, el: null });
+  deletedPages = new Set(saved.deleted);
+  pages.forEach((page, p) => page.el.classList.toggle("deleted", deletedPages.has(p)));
+  // Text read by OCR after the snapshot was taken was unchanged at that time.
+  for (const [id, item] of previous) {
+    if (!items.has(id) && item.orig) items.set(id, { ...item, cur: currentFrom(item.orig), el: null });
+  }
+  pages.forEach((page) => page.el.querySelectorAll(".item").forEach((el) => el.remove()));
+  for (const item of items.values()) createItemElement(item);
+  select(selected && items.get(selected.id) ? items.get(selected.id) : null);
+  pages.forEach((_, p) => { if (JSON.stringify(collectEdits(p)) !== before.get(p)) scheduleRender(p, 0); });
+  updateToolbar();
+}
+
+function undo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); lastUndoKey = null; }
+function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); lastUndoKey = null; }
+
+// ------------------------------------------------------------------ opening
+
+async function openFile(file) {
+  if (!file) return;
+  if (hasChanges() && !confirm("Discard your unsaved changes and open another PDF?")) return;
+  let password = "";
+  let response;
+  while (true) {
+    setStatus(password ? "Unlocking…" : "Opening…");
+    const form = new FormData();
+    form.append("file", file);
+    form.append("password", password);
+    response = await fetch("/api/open", { method: "POST", body: form });
+    if (response.ok) break;
+    const detail = (await response.json()).detail;
+    setStatus("");
+    if (detail && detail.code) {
+      password = await askPassword(file.name, detail.code === "password_incorrect" ? detail.message : "");
+      if (password === null) return;
+      continue;
+    }
+    alert(detail || "Could not open PDF.");
+    return;
+  }
+  documentInfo = await response.json();
+  items = new Map(documentInfo.items.map((source) => [source.id, makeItem(source)]));
+  undoStack = []; redoStack = []; selected = null; nextNewId = 1; deletedPages = new Set();
+  $("#docname").textContent = documentInfo.name;
+  $("#unlocked").hidden = !documentInfo.unlocked;
+  buildPages();
+  setStatus(`${documentInfo.pages.length} page${documentInfo.pages.length === 1 ? "" : "s"}`);
+  select(null);
+  updateToolbar();
+}
+
+// Resolves to the entered password, or null if cancelled.
+function askPassword(fileName, error) {
+  const dialog = $("#pw-dialog");
+  $("#pw-file").textContent = `“${fileName}” is protected. Enter its password to open it — the password is removed from the PDF you download.`;
+  $("#pw-error").textContent = error;
+  $("#pw-input").value = "";
+  return new Promise((resolve) => {
+    const finish = (value) => { dialog.onclose = null; dialog.close(); resolve(value); };
+    $("#pw-form").onsubmit = (event) => { event.preventDefault(); if ($("#pw-input").value) finish($("#pw-input").value); };
+    $("#pw-cancel").onclick = () => finish(null);
+    dialog.onclose = () => resolve(null);  // Escape key
+    dialog.showModal();
+    $("#pw-input").focus();
+  });
+}
+
+function buildPages() {
+  const viewer = $("#viewer");
+  viewer.innerHTML = "";
+  pages = documentInfo.pages.map((size, index) => {
+    const el = document.createElement("div");
+    el.className = "page";
+    el.dataset.page = index;
+    const img = document.createElement("img");
+    img.alt = "";
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = `Page ${index + 1}`;
+    const deleteButton = document.createElement("button");
+    deleteButton.className = "del-page-btn";
+    deleteButton.textContent = "🗑 Delete page";
+    deleteButton.title = "Remove this page from the downloaded PDF";
+    deleteButton.addEventListener("click", () => setPageDeleted(index, true));
+    const note = document.createElement("div");
+    note.className = "deleted-note";
+    note.textContent = `Page ${index + 1} will be removed`;
+    const restoreButton = document.createElement("button");
+    restoreButton.textContent = "Restore page";
+    restoreButton.addEventListener("click", () => setPageDeleted(index, false));
+    note.append(restoreButton);
+    for (const button of [deleteButton, restoreButton]) {
+      button.addEventListener("pointerdown", (event) => event.stopPropagation());
+    }
+    el.append(img, num, deleteButton, note);
+    viewer.append(el);
+    el.addEventListener("pointerdown", onPagePointerDown);
+    const page = { el, img, width: size.width, height: size.height, loaded: false, visible: false,
+                   scanned: size.scanned, ocr: "none" };
+    if (!size.scanned) {
+      const button = document.createElement("button");
+      button.className = "ocr-btn";
+      button.textContent = "Read text in images";
+      button.title = "Find and edit text that is part of pictures on this page";
+      button.addEventListener("pointerdown", (event) => event.stopPropagation());
+      button.addEventListener("click", () => { button.remove(); runOcr(index); });
+      el.append(button);
+    }
+    return page;
+  });
+  for (const item of items.values()) createItemElement(item);
+  layoutPages();
+  observer.disconnect();
+  pages.forEach((page) => observer.observe(page.el));
+}
+
+function setPageDeleted(pageNumber, deleted) {
+  if (deleted && deletedPages.size + 1 >= pages.length) {
+    alert("A PDF needs at least one page, so the last remaining page can't be deleted.");
+    return;
+  }
+  commitActiveEdit();
+  pushUndo(snapshot());
+  if (deleted) deletedPages.add(pageNumber); else deletedPages.delete(pageNumber);
+  pages[pageNumber].el.classList.toggle("deleted", deleted);
+  if (selected && selected.page === pageNumber) select(null);
+  updateToolbar();
+}
+
+const observer = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    const index = Number(entry.target.dataset.page);
+    pages[index].visible = entry.isIntersecting;
+    if (entry.isIntersecting && !pages[index].loaded) renderPage(index);
+    if (entry.isIntersecting && pages[index].scanned && pages[index].ocr === "none") runOcr(index);
+  }
+}, { root: $("#viewer"), rootMargin: "1200px 0px" });
+
+function layoutPages() {
+  pages.forEach((page) => {
+    page.el.style.width = `${page.width * scale}px`;
+    page.el.style.height = `${page.height * scale}px`;
+  });
+  for (const item of items.values()) positionItem(item);
+}
+
+// ------------------------------------------------------------------ OCR
+
+function showBadge(page, text, fadeAfter = 0) {
+  let badge = page.el.querySelector(".badge");
+  if (!badge) {
+    badge = document.createElement("div");
+    badge.className = "badge";
+    page.el.append(badge);
+  }
+  badge.textContent = text;
+  badge.classList.remove("fade");
+  clearTimeout(badge.timer);
+  if (fadeAfter) badge.timer = setTimeout(() => badge.classList.add("fade"), fadeAfter);
+}
+
+async function runOcr(pageNumber) {
+  const page = pages[pageNumber];
+  if (page.ocr !== "none") return;
+  page.ocr = "running";
+  const docId = documentInfo.doc_id;
+  showBadge(page, "Reading text…");
+  try {
+    const response = await fetch(`/api/ocr/${docId}/${pageNumber}`, { method: "POST" });
+    if (!response.ok) throw new Error((await response.json()).detail);
+    const { items: found } = await response.json();
+    if (!documentInfo || documentInfo.doc_id !== docId) return;  // another PDF was opened meanwhile
+    found.forEach((source, n) => {
+      const item = makeItem({ ...source, id: `ocr-${pageNumber}-${n}` });
+      items.set(item.id, item);
+      createItemElement(item);
+    });
+    page.ocr = "done";
+    showBadge(page, found.length
+      ? `Text found: ${found.length} line${found.length === 1 ? "" : "s"}. Double-click to edit.`
+      : "No text found in images on this page", 5000);
+  } catch (error) {
+    page.ocr = "none";
+    showBadge(page, "Couldn't read text on this page", 6000);
+    console.error(error);
+  }
+}
+
+// ------------------------------------------------------------------ rendering
+
+function scheduleRender(pageNumber, delay = 250) {
+  updateToolbar();
+  clearTimeout(renderTimers[pageNumber]);
+  renderTimers[pageNumber] = setTimeout(() => {
+    if (pages[pageNumber].visible) renderPage(pageNumber);
+    else pages[pageNumber].loaded = false;   // re-render when scrolled into view
+  }, delay);
+}
+
+async function renderPage(pageNumber) {
+  const page = pages[pageNumber];
+  page.loaded = true;
+  const seq = (renderSeq[pageNumber] = (renderSeq[pageNumber] || 0) + 1);
+  const zoom = Math.min(5, scale * (window.devicePixelRatio || 1));
+  try {
+    const response = await fetch(`/api/render/${documentInfo.doc_id}/${pageNumber}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ edits: collectEdits(pageNumber), zoom }),
+    });
+    if (!response.ok) throw new Error((await response.json()).detail);
+    const url = URL.createObjectURL(await response.blob());
+    if (seq !== renderSeq[pageNumber]) { URL.revokeObjectURL(url); return; }
+    const old = page.img.src;
+    page.img.onload = () => {
+      if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+      if (seq === renderSeq[pageNumber]) {
+        page.el.querySelectorAll(".item.live").forEach((el) => el.classList.remove("live"));
+      }
+    };
+    page.img.src = url;
+  } catch (error) {
+    page.loaded = false;
+    setStatus("Render failed");
+    console.error(error);
+  }
+}
+
+// ------------------------------------------------------------------ items
+
+const CSS_FONTS = [
+  ["timesnewroman", '"Times New Roman", Times, serif'], ["times", '"Times New Roman", Times, serif'],
+  ["couriernew", '"Courier New", monospace'], ["courier", '"Courier New", monospace'],
+  ["calibri", "Calibri, Carlito, sans-serif"], ["cambria", "Cambria, Georgia, serif"],
+  ["georgia", "Georgia, serif"], ["verdana", "Verdana, sans-serif"], ["tahoma", "Tahoma, sans-serif"],
+  ["segoeui", '"Segoe UI", sans-serif'], ["trebuchet", '"Trebuchet MS", sans-serif'],
+  ["garamond", "Garamond, serif"], ["arialnarrow", '"Arial Narrow", sans-serif'],
+];
+
+function normaliseFont(name) {
+  if (name.slice(0, 8).includes("+")) name = name.split("+")[1];
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function cssFont(name) {
+  const key = normaliseFont(name);
+  for (const [prefix, family] of CSS_FONTS) if (key.startsWith(prefix)) return family;
+  if (/serif|roman|minion/.test(key) && !key.includes("sans")) return "Georgia, serif";
+  if (/mono|consol/.test(key)) return "Consolas, monospace";
+  return "Arial, Helvetica, sans-serif";
+}
+
+function createItemElement(item) {
+  const el = document.createElement("div");
+  el.className = "item";
+  el.spellcheck = false;
+  el.addEventListener("pointerdown", (event) => onItemPointerDown(event, item));
+  el.addEventListener("dblclick", () => startEditing(item));
+  item.el = el;
+  if (item.orig && item.orig.confidence !== undefined && item.orig.confidence < 0.9) el.classList.add("lowconf");
+  pages[item.page].el.append(el);
+  positionItem(item);
+}
+
+function positionItem(item) {
+  const { el, cur } = item;
+  if (!el) return;
+  const size = cur.size;
+  el.style.left = `${(cur.origin[0] + item.offsetX * size) * scale}px`;
+  el.style.top = `${(cur.origin[1] - item.asc * size) * scale}px`;
+  el.style.height = `${item.height * size * scale}px`;
+  el.style.lineHeight = `${item.height * size * scale}px`;
+  el.style.fontSize = `${size * scale}px`;
+  el.style.fontFamily = cssFont(cur.font);
+  el.style.fontWeight = cur.bold ? "bold" : "normal";
+  el.style.fontStyle = cur.italic ? "italic" : "normal";
+  el.style.minWidth = item.orig
+    ? `${(item.orig.bbox[2] - item.orig.bbox[0]) * (size / item.orig.size) * scale}px` : "8px";
+  el.style.setProperty("--c", cur.color);
+  if (!el.classList.contains("editing")) el.textContent = cur.text;
+  el.classList.toggle("hidden", !cur.text.trim() && !el.classList.contains("editing"));
+}
+
+function select(item) {
+  if (selected && selected.el) selected.el.classList.remove("selected");
+  selected = item;
+  if (item && item.el) item.el.classList.add("selected");
+  refreshPanel();
+}
+
+function changeItem(item, mutate, undoKey = null) {
+  const before = snapshot();
+  mutate(item.cur);
+  pushUndo(before, undoKey);
+  item.el.classList.add("live");
+  positionItem(item);
+  if (!item.orig && !item.cur.text.trim() && !item.el.classList.contains("editing")) removeNewItem(item);
+  scheduleRender(item.page);
+  refreshPanel();
+}
+
+function removeNewItem(item) {
+  item.el.remove();
+  items.delete(item.id);
+  if (selected === item) select(null);
+}
+
+// ------------------------------------------------------------------ text editing
+
+function startEditing(item, selectAll = true) {
+  if (addMode) return;
+  select(item);
+  const el = item.el;
+  el.classList.add("editing");
+  el.classList.remove("hidden");
+  el.contentEditable = "plaintext-only";
+  if (el.contentEditable !== "plaintext-only") el.contentEditable = "true";
+  el.focus();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  if (!selectAll) range.collapse(false);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  const finish = (commit) => {
+    el.removeEventListener("blur", onBlur);
+    el.removeEventListener("keydown", onKey);
+    el.removeEventListener("paste", onPaste);
+    el.contentEditable = "false";
+    el.classList.remove("editing");
+    const text = el.innerText.replace(/[\r\n]+/g, " ");
+    if (commit && text !== item.cur.text) {
+      changeItem(item, (cur) => { cur.text = text; });
+    } else {
+      positionItem(item);
+      if (!item.orig && !item.cur.text.trim()) removeNewItem(item);
+    }
+  };
+  const onBlur = () => finish(true);
+  const onKey = (event) => {
+    event.stopPropagation();
+    if (event.key === "Enter") { event.preventDefault(); el.blur(); }
+    if (event.key === "Escape") { event.preventDefault(); el.removeEventListener("blur", onBlur); finish(false); }
+  };
+  const onPaste = (event) => {
+    event.preventDefault();
+    const text = event.clipboardData.getData("text/plain").replace(/[\r\n]+/g, " ");
+    document.execCommand("insertText", false, text);
+  };
+  el.addEventListener("blur", onBlur);
+  el.addEventListener("keydown", onKey);
+  el.addEventListener("paste", onPaste);
+}
+
+// ------------------------------------------------------------------ pointer
+
+function commitActiveEdit() {
+  const active = document.activeElement;
+  if (active && active.isContentEditable) active.blur();
+}
+
+function onItemPointerDown(event, item) {
+  if (item.el.classList.contains("editing") || addMode || event.button !== 0) return;
+  commitActiveEdit();
+  event.preventDefault();
+  event.stopPropagation();
+  select(item);
+  const startX = event.clientX, startY = event.clientY;
+  const startOrigin = [...item.cur.origin];
+  const before = snapshot();
+  let dragging = false;
+  item.el.setPointerCapture(event.pointerId);
+
+  const onMove = (moveEvent) => {
+    const dx = moveEvent.clientX - startX, dy = moveEvent.clientY - startY;
+    if (!dragging && Math.hypot(dx, dy) < 3) return;
+    dragging = true;
+    item.el.classList.add("live");
+    item.cur.origin = [startOrigin[0] + dx / scale, startOrigin[1] + dy / scale];
+    positionItem(item);
+  };
+  const onUp = () => {
+    item.el.removeEventListener("pointermove", onMove);
+    item.el.removeEventListener("pointerup", onUp);
+    item.el.removeEventListener("pointercancel", onUp);
+    if (dragging) { pushUndo(before); scheduleRender(item.page, 0); }
+  };
+  item.el.addEventListener("pointermove", onMove);
+  item.el.addEventListener("pointerup", onUp);
+  item.el.addEventListener("pointercancel", onUp);
+}
+
+function onPagePointerDown(event) {
+  if (event.target.closest(".item")) return;
+  if (event.currentTarget.classList.contains("deleted")) return;
+  commitActiveEdit();
+  if (!addMode) { select(null); return; }
+  event.preventDefault();
+  const pageNumber = Number(event.currentTarget.dataset.page);
+  const rect = event.currentTarget.getBoundingClientRect();
+  const size = 12;
+  const x = (event.clientX - rect.left) / scale, top = (event.clientY - rect.top) / scale;
+  const id = `new-${nextNewId++}`;
+  const item = {
+    id, page: pageNumber, orig: null, asc: 0.95, height: 1.2, offsetX: 0, el: null,
+    cur: { text: "", origin: [x, top + size * 0.95], size, font: "Arial", color: "#000000", bold: false, italic: false },
+  };
+  items.set(id, item);
+  createItemElement(item);
+  setAddMode(false);
+  // Defer so the pointerdown doesn't steal focus from the new editor.
+  setTimeout(() => startEditing(item, false), 0);
+}
+
+function setAddMode(on) {
+  addMode = on;
+  document.body.classList.toggle("add-mode", on);
+  $("#add").classList.toggle("active", on);
+}
+
+// ------------------------------------------------------------------ side panel
+
+function refreshPanel() {
+  const panel = $("#panel"), help = $("#help");
+  if (!selected) { panel.hidden = true; help.hidden = false; return; }
+  panel.hidden = false; help.hidden = true;
+  const { cur, orig } = selected;
+  if (document.activeElement !== $("#p-text")) $("#p-text").value = cur.text;
+  const fontSelect = $("#p-font");
+  const options = [];
+  if (orig) options.push([orig.font, `Original (${orig.font.replace(/^[A-Z]{6}\+/, "")})`]);
+  for (const name of fontChoices) if (!orig || name !== orig.font) options.push([name, name]);
+  if (!options.some(([value]) => value === cur.font)) options.push([cur.font, cur.font]);
+  fontSelect.innerHTML = "";
+  for (const [value, label] of options) fontSelect.add(new Option(label, value, false, value === cur.font));
+  if (document.activeElement !== $("#p-size")) $("#p-size").value = +cur.size.toFixed(2);
+  $("#p-color").value = cur.color;
+  $("#p-bold").checked = cur.bold;
+  $("#p-italic").checked = cur.italic;
+  $("#p-reset").disabled = !orig || !isChanged(selected);
+  const scanned = !!orig && orig.kind === "ocr";
+  $("#p-mode-row").hidden = !scanned;
+  if (scanned) $("#p-mode").value = cur.mode;
+  let info = orig
+    ? (isChanged(selected) ? "Edited. The original text is removed and redrawn when you download." : "Unchanged original text.")
+    : "New text.";
+  if (scanned) {
+    info = `Read from the image (${Math.round(orig.confidence * 100)}% confident). ` + info;
+    if (cur.mode === "blend") info += " The font is a best guess; change it above if it doesn't match.";
+  }
+  $("#p-info").textContent = info;
+}
+
+$("#p-text").addEventListener("input", (event) => {
+  if (selected) changeItem(selected, (cur) => { cur.text = event.target.value; }, `text-${selected.id}`);
+});
+$("#p-font").addEventListener("change", (event) => {
+  if (selected) changeItem(selected, (cur) => { cur.font = event.target.value; });
+});
+$("#p-size").addEventListener("input", (event) => {
+  const size = parseFloat(event.target.value);
+  if (selected && size > 0) changeItem(selected, (cur) => { cur.size = size; }, `size-${selected.id}`);
+});
+$("#p-color").addEventListener("input", (event) => {
+  if (selected) changeItem(selected, (cur) => { cur.color = event.target.value; }, `color-${selected.id}`);
+});
+$("#p-mode").addEventListener("change", (event) => {
+  if (selected) changeItem(selected, (cur) => { cur.mode = event.target.value; });
+});
+$("#p-bold").addEventListener("change", (event) => {
+  if (selected) changeItem(selected, (cur) => { cur.bold = event.target.checked; });
+});
+$("#p-italic").addEventListener("change", (event) => {
+  if (selected) changeItem(selected, (cur) => { cur.italic = event.target.checked; });
+});
+$("#p-delete").addEventListener("click", deleteSelected);
+$("#p-reset").addEventListener("click", () => {
+  if (!selected || !selected.orig) return;
+  const item = selected;
+  changeItem(item, (cur) => Object.assign(cur, currentFrom(item.orig)));
+});
+
+function deleteSelected() {
+  if (!selected) return;
+  const item = selected;
+  changeItem(item, (cur) => { cur.text = ""; });
+  select(null);
+}
+
+// ------------------------------------------------------------------ toolbar
+
+function hasChanges() {
+  return deletedPages.size > 0 || [...items.values()].some((item) => isChanged(item) && (item.orig || item.cur.text.trim()));
+}
+
+function updateToolbar() {
+  const open = !!documentInfo;
+  for (const id of ["#add", "#zoom", "#save"]) $(id).disabled = !open;
+  $("#undo").disabled = !undoStack.length;
+  $("#redo").disabled = !redoStack.length;
+  const count = saveEdits().length + deletedPages.size;
+  $("#save").textContent = count ? `Download PDF (${count} change${count === 1 ? "" : "s"})`
+    : documentInfo && documentInfo.unlocked ? "Download unlocked PDF" : "Download PDF";
+}
+
+// Edits on deleted pages don't matter for the download.
+function saveEdits() {
+  return collectEdits().filter((edit) => !deletedPages.has(edit.page));
+}
+
+function setStatus(text) { $("#status").textContent = text; }
+
+async function save() {
+  commitActiveEdit();
+  setStatus("Saving…");
+  const response = await fetch(`/api/save/${documentInfo.doc_id}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: saveEdits(), deleted_pages: [...deletedPages] }),
+  });
+  if (!response.ok) { setStatus(""); alert((await response.json()).detail || "Save failed."); return; }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  const edited = hasChanges() || !documentInfo.unlocked;
+  link.download = documentInfo.name.replace(/\.pdf$/i, "") + (edited ? "-edited.pdf" : "-unlocked.pdf");
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setStatus("Downloaded");
+}
+
+$("#open").addEventListener("click", () => $("#file").click());
+$("#file").addEventListener("change", (event) => { openFile(event.target.files[0]); event.target.value = ""; });
+$("#add").addEventListener("click", () => setAddMode(!addMode));
+$("#undo").addEventListener("click", undo);
+$("#redo").addEventListener("click", redo);
+$("#save").addEventListener("click", save);
+$("#boxes").addEventListener("change", (event) => document.body.classList.toggle("show-boxes", event.target.checked));
+$("#zoom").addEventListener("change", (event) => {
+  scale = parseFloat(event.target.value) * PX_PER_PT;
+  layoutPages();
+  pages.forEach((page, index) => { page.loaded = false; if (page.visible) renderPage(index); });
+});
+
+document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  const typing = target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName);
+  const mod = event.ctrlKey || event.metaKey;
+  if (mod && event.key.toLowerCase() === "z" && !typing) { event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
+  if (mod && event.key.toLowerCase() === "y" && !typing) { event.preventDefault(); redo(); return; }
+  if (mod && event.key.toLowerCase() === "s" && documentInfo) { event.preventDefault(); save(); return; }
+  if (typing) return;
+  if (event.key === "Escape") { setAddMode(false); select(null); return; }
+  if (!selected) return;
+  if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); deleteSelected(); return; }
+  if (event.key === "Enter" || event.key === "F2") { event.preventDefault(); startEditing(selected); return; }
+  const step = event.shiftKey ? 5 : 0.5;
+  const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+  if (moves[event.key]) {
+    event.preventDefault();
+    const [dx, dy] = moves[event.key];
+    changeItem(selected, (cur) => { cur.origin = [cur.origin[0] + dx, cur.origin[1] + dy]; }, `nudge-${selected.id}`);
+  }
+});
+
+window.addEventListener("dragover", (event) => { event.preventDefault(); document.body.classList.add("dragover"); });
+window.addEventListener("dragleave", (event) => { if (!event.relatedTarget) document.body.classList.remove("dragover"); });
+window.addEventListener("drop", (event) => {
+  event.preventDefault();
+  document.body.classList.remove("dragover");
+  openFile(event.dataTransfer.files[0]);
+});
+window.addEventListener("beforeunload", (event) => { if (hasChanges()) event.preventDefault(); });
+</script>
+</body>
+</html>
